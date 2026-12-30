@@ -1,0 +1,16 @@
+mode: set
+example.com/mix/m.go:5.2,6.1 1 1
+example.com/mix/m.go:9.2,11.1 2 1
+example.com/mix/m.go:13.2,13.11 1 1
+example.com/mix/m.go:15.3,16.1 1 0
+example.com/mix/m.go:18.2,18.11 1 1
+example.com/mix/m.go:18.13,18.23 1 0
+example.com/mix/m.go:19.2,19.18 1 1
+example.com/mix/m.go:19.20,19.30 1 1
+example.com/mix/m.go:20.2,20.9 1 1
+example.com/mix/m.go:22.3,22.13 1 1
+example.com/mix/m.go:23.10,23.10 0 0
+example.com/mix/m.go:25.2,25.25 1 0
+example.com/mix/m.go:26.3,27.1 1 0
+example.com/mix/m.go:29.2,29.10 1 0
+example.com/mix/m.go:32.15,32.15 0 0

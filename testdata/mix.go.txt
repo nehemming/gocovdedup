@@ -1,0 +1,32 @@
+package mix
+
+// F has comments, branches and a function literal.
+func F(n int) int {
+	x := n
+	// a comment in the middle
+
+	// of a straight-line block
+	y := x + 1
+	z := y * 2 // trailing
+
+	/* before a branch */
+	if n > 3 {
+		// only a comment first
+		z++
+		// and last
+	}
+	if n < 0 { return 1 }
+	f := func() int { return z }
+	switch {
+	case n == 1:
+		return f()
+	default:
+	}
+	for i := 0; i < n; i++ {
+		z += i
+	}
+
+	return z
+}
+
+func Empty() {}
