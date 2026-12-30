@@ -1,0 +1,93 @@
+# Builds the programs of a release. See "Releasing" in CONTRIBUTING.md.
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+
+project_name: gocovdedup
+
+builds:
+  - id: darwin
+    goos: [darwin]
+    goarch: [amd64, arm64]
+    env: &env [CGO_ENABLED=0]
+    flags: &flags [-trimpath, -mod=readonly]
+    ldflags: &ldflags
+      - -s -w
+      - -X main.version=v{{ .Version }}
+      - -X main.commit={{ .FullCommit }}
+    # The same commit always gives the same program.
+    mod_timestamp: &timestamp "{{ .CommitTimestamp }}"
+    hooks:
+      post: sh installer/sign-macos.sh "{{ .Path }}" {{ .IsSnapshot }}
+
+  - id: linux
+    goos: [linux]
+    goarch: [amd64, arm64]
+    env: *env
+    flags: *flags
+    ldflags: *ldflags
+    mod_timestamp: *timestamp
+
+  - id: windows
+    goos: [windows]
+    goarch: [amd64, arm64]
+    env: *env
+    flags: *flags
+    ldflags: *ldflags
+    mod_timestamp: *timestamp
+    hooks:
+      # Only GoReleaser Pro can make an installer.
+      post: sh installer/build-msi.sh "{{ .Path }}" {{ .Arch }} {{ .Major }}.{{ .Minor }}.{{ .Patch }} {{ .IsSnapshot }}
+
+# The programs are published as they are, so that a checksum is of the program itself.
+archives:
+  - id: macos
+    ids: [darwin]
+    formats: [binary]
+    name_template: &name gocovdedup-{{ .Os }}-{{ .Arch }}
+  - id: others
+    ids: [linux, windows]
+    formats: [binary]
+    name_template: *name
+
+nfpms:
+  - ids: [linux]
+    formats: [deb]
+    file_name_template: *name
+    section: devel
+    maintainer: Neil Hemming <neil@nehemming.uk>
+    description: |-
+      Merges Go coverage profiles into one
+      Each block of code is in the result only once, with the total of all the
+      profiles.
+    homepage: https://github.com/nehemming/gocovdedup
+    license: MIT
+    bindir: /usr/bin
+    contents:
+      - {src: LICENSE, dst: /usr/share/doc/gocovdedup/copyright, file_info: {mode: 0644}}
+
+checksum:
+  name_template: SHA256SUMS
+  extra_files: &extra
+    - glob: ./dist/*.msi
+
+homebrew_casks:
+  - ids: [macos]
+    description: Merges Go coverage profiles into one
+    homepage: https://github.com/nehemming/gocovdedup
+    repository: {owner: nehemming, name: homebrew-tap}
+    # The release is still a draft here, so nobody could install it. The workflow copies the cask to
+    # the tap once the release is published.
+    skip_upload: true
+
+release:
+  github: {owner: nehemming, name: gocovdedup}
+  # The workflow publishes it, once the programs are attested.
+  draft: true
+  extra_files: *extra
+  prerelease: auto
+
+changelog:
+  use: github-native
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot-{{ .ShortCommit }}{{ if .IsGitDirty }}-dirty{{ end }}"

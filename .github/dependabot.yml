@@ -1,0 +1,23 @@
+version: 2
+updates:
+  # There are no dependencies today. This is for the day that there is one.
+  - package-ecosystem: gomod
+    directory: "/"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      modules:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    # Wait before taking a new version, so that a harmful release has time to be found.
+    # This does not delay security updates.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

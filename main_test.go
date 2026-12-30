@@ -1,574 +1,219 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
-	"errors"
+	"io"
 	"os"
-	"reflect"
-	"sort"
+	"path/filepath"
+	"regexp"
+	"runtime/debug"
 	"strings"
 	"testing"
-
-	"golang.org/x/tools/cover"
 )
 
-func TestPrintProfile_Format(t *testing.T) {
-	// test cases for the printProfile function
+const (
+	profileA = "mode: set\nx.org/a.go:1.1,2.1 1 1\nx.org/a.go:3.1,4.1 1 0\n"
+	profileB = "mode: set\nx.org/a.go:3.1,4.1 1 1\nx.org/b_gen.go:1.1,2.1 1 1\n"
+	mergedAB = "mode: set\nx.org/a.go:1.1,2.1 1 1\nx.org/a.go:3.1,4.1 1 1\nx.org/b_gen.go:1.1,2.1 1 1\n"
+	withoutB = "mode: set\nx.org/a.go:1.1,2.1 1 1\nx.org/a.go:3.1,4.1 1 1\n"
+)
 
-	buf := bytes.Buffer{}
-	profiles := []*cover.Profile{
-		{
-			FileName: "file1.go",
-			Mode:     "set",
-			Blocks: []cover.ProfileBlock{
-				{
-					StartLine: 1,
-					StartCol:  2,
-					EndLine:   3,
-					EndCol:    4,
-					NumStmt:   5,
-					Count:     6,
-				},
-			},
-		},
-	}
+// inDirectory makes files in a new directory, and makes that the current one.
+func inDirectory(t *testing.T, files map[string]string) {
+	t.Helper()
+	t.Chdir(t.TempDir())
 
-	printProfile(profiles[0], &buf)
-
-	actual := strings.Trim(buf.String(), "\n")
-
-	expected := "file1.go:1.2,3.4 5 6"
-
-	if actual != expected {
-		t.Errorf("expected %s, got %s", expected, actual)
-	}
-}
-
-func TestPrintProfiles_Format(t *testing.T) {
-	buf := bytes.Buffer{}
-	profiles := []*cover.Profile{
-		{
-			FileName: "file1.go",
-			Mode:     "count",
-			Blocks: []cover.ProfileBlock{
-				{
-					StartLine: 1,
-					StartCol:  2,
-					EndLine:   3,
-					EndCol:    4,
-					NumStmt:   5,
-					Count:     6,
-				},
-				{
-					StartLine: 11,
-					StartCol:  12,
-					EndLine:   13,
-					EndCol:    14,
-					NumStmt:   15,
-					Count:     16,
-				},
-			},
-		},
-		{
-			FileName: "file2.go",
-			Mode:     "set",
-			Blocks: []cover.ProfileBlock{
-				{
-					StartLine: 1,
-					StartCol:  2,
-					EndLine:   3,
-					EndCol:    4,
-					NumStmt:   5,
-					Count:     6,
-				},
-				{
-					StartLine: 21,
-					StartCol:  22,
-					EndLine:   23,
-					EndCol:    24,
-					NumStmt:   25,
-					Count:     26,
-				},
-			},
-		},
-	}
-
-	expected := []string{
-		"mode: count",
-		"file1.go:1.2,3.4 5 6",
-		"file1.go:11.12,13.14 15 16",
-		"file2.go:1.2,3.4 5 6",
-		"file2.go:21.22,23.24 25 26",
-	}
-
-	var actual []string
-
-	printProfiles(profiles, &buf)
-
-	for reader := bufio.NewReader(&buf); ; {
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			break
-		}
-		actual = append(actual, strings.Trim(line, "\n"))
-	}
-
-	if len(expected) != len(actual) {
-		t.Errorf("expected %d lines, got %d\n%v", len(actual), len(expected), actual)
-	}
-
-	for i, expect := range expected {
-		if actual[i] != expect {
-			t.Errorf("%d expected %s, got %s", i+1, expect, actual[i])
+	for name, content := range files {
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
 
-func TestCheckError(t *testing.T) {
-	count := 0
-	testCases := []struct {
-		name   string
-		err    error
-		output string
-		fn     func(i int)
+func TestRun(t *testing.T) {
+	files := map[string]string{
+		"a.out": profileA, "b.out": profileB, "-x.out": profileB, "patterns": "*_gen.go\n",
+		"empty.out": "", "bad.out": "mode: set\nbad\n", "bad-patterns": "[\n",
+		"overlap.out": "mode: set\nx.org/a.go:1.1,5.1 1 1\nx.org/a.go:3.1,9.1 1 0\n",
+	}
+
+	for _, test := range []struct {
+		name         string
+		args         []string
+		coverignore  string
+		stdin        string
+		status       int
+		stdout       string
+		stderr       string // a part of it
+		stdoutPrefix bool
 	}{
-		{"nil", nil, "", func(i int) {
-			t.Error("should not be called")
-		}},
-		{"help", errHelp, `usage: gocovdedup [<file1> <file2> ... <fileN>|-]
-files must be in go cover format or if '-' is supplied then read from stdin`, func(i int) {
-			if i != 99 {
-				t.Errorf("expected 99, got %d", i)
-			}
-			count++
-		}},
-		{"general", errors.New("general"), "general", func(i int) {
-			if i != 1 {
-				t.Errorf("expected 1, got %d", i)
-			}
-			count++
-		}},
-	}
+		{name: "files", args: []string{"a.out", "b.out"}, stdout: mergedAB},
+		{name: "standard input", args: []string{"-"}, stdin: profileA + profileB, stdout: mergedAB},
+		{name: "file and standard input", args: []string{"a.out", "-"}, stdin: profileB, stdout: mergedAB},
+		{name: "after --", args: []string{"a.out", "--", "-x.out"}, stdout: mergedAB},
+		{name: "default ignore file", args: []string{"a.out", "b.out"}, coverignore: "*_gen.go", stdout: withoutB},
+		{name: "option after a profile", args: []string{"a.out", "--ignore", "patterns", "b.out"}, stdout: withoutB},
+		{name: "--ignore instead of the default", args: []string{"--ignore=patterns", "a.out", "b.out"}, coverignore: "*", stdout: withoutB},
+		{name: "everything ignored", args: []string{"a.out"}, coverignore: "*", stdout: "mode: set\n"},
+		{name: "warning", args: []string{"overlap.out"}, stdout: files["overlap.out"], stderr: "warning: x.org/a.go: blocks overlap"},
+		{name: "help", args: []string{"--help"}, stdout: usage},
+		{name: "short help", args: []string{"-h"}, stdout: usage},
+		{name: "version", args: []string{"--version"}, stdout: "gocovdedup ", stdoutPrefix: true},
+		{name: "short version", args: []string{"-v"}, stdout: "gocovdedup ", stdoutPrefix: true},
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			count = 0
-			var buf bytes.Buffer
-			checkError(tc.err, &buf, tc.fn)
+		{name: "no arguments", status: exitUsage, stderr: "no profiles given\nRun \"gocovdedup --help\""},
+		{name: "unknown option", args: []string{"-x"}, status: exitUsage, stderr: "unknown option -x"},
+		{name: "no such profile", args: []string{"a.out", "none.out"}, status: exitFailed, stderr: "profile: open none.out: "},
+		{name: "empty profile", args: []string{"empty.out"}, status: exitFailed, stderr: "empty.out: it is empty"},
+		{name: "bad profile", args: []string{"a.out", "bad.out"}, status: exitFailed, stderr: `bad.out: line 2: not a line of a coverage profile: "bad"`},
+		{name: "empty standard input", args: []string{"-"}, status: exitFailed, stderr: "standard input: it is empty"},
+		{name: "no such ignore file", args: []string{"--ignore", "none", "a.out"}, status: exitFailed, stderr: "ignore file: open none: "},
+		{name: "bad ignore file", args: []string{"--ignore", "bad-patterns", "a.out"}, status: exitFailed, stderr: `ignore file bad-patterns: line 1: not a valid pattern: "["`},
+		{name: "output cannot be made", args: []string{"-o", filepath.Join("none", "c.txt"), "a.out"}, status: exitFailed, stderr: "output: open "},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			inDirectory(t, files)
 
-			actual := strings.Trim(buf.String(), "\n")
-			if actual != tc.output {
-				t.Errorf("expected %s, got %s", tc.output, actual)
-			}
-			if tc.err != nil && count != 1 {
-				t.Errorf("expected 1, got %d", count)
-			}
-		})
-	}
-}
-
-func TestMax(t *testing.T) {
-	testCases := []struct {
-		name     string
-		a, b     int
-		expected int
-	}{
-		{"a", 1, 0, 1},
-		{"b", 0, 1, 1},
-		{"equal", 1, 1, 1},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			actual := max(tc.a, tc.b)
-			if actual != tc.expected {
-				t.Errorf("expected %d, got %d", tc.expected, actual)
-			}
-		})
-	}
-}
-
-func TestByFileName(t *testing.T) {
-	// test byFileName sorting
-
-	testCases := []struct {
-		name     string
-		order    []*cover.Profile
-		expected []*cover.Profile
-	}{
-		{"empty", []*cover.Profile{}, []*cover.Profile{}},
-		{"one", []*cover.Profile{{FileName: "a"}}, []*cover.Profile{{FileName: "a"}}},
-		{"two", []*cover.Profile{{FileName: "b"}, {FileName: "a"}}, []*cover.Profile{{FileName: "a"}, {FileName: "b"}}},
-		{"three", []*cover.Profile{{FileName: "b"}, {FileName: "c"}, {FileName: "a"}}, []*cover.Profile{{FileName: "a"}, {FileName: "b"}, {FileName: "c"}}},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			sort.Sort(byFileName(tc.order))
-			if !reflect.DeepEqual(tc.order, tc.expected) {
-				t.Errorf("expected %v, got %v", tc.expected, tc.order)
-			}
-		})
-	}
-}
-
-func TestCombine(t *testing.T) {
-	// test function combine
-	testCases := []struct {
-		name     string
-		order    []*cover.Profile
-		expected map[string]*cover.Profile
-	}{
-		{"empty", []*cover.Profile{}, map[string]*cover.Profile{}},
-		{"one", []*cover.Profile{{FileName: "a"}}, map[string]*cover.Profile{"a": {FileName: "a"}}},
-		{"two", []*cover.Profile{{FileName: "b"}, {FileName: "a"}}, map[string]*cover.Profile{"a": {FileName: "a"}, "b": {FileName: "b"}}},
-		{"three", []*cover.Profile{{FileName: "b"}, {FileName: "c"}, {FileName: "a"}}, map[string]*cover.Profile{"a": {FileName: "a"}, "b": {FileName: "b"}, "c": {FileName: "c"}}},
-		{
-			"blocks",
-			[]*cover.Profile{
-				{FileName: "b", Blocks: []cover.ProfileBlock{{StartLine: 1}}},
-				{FileName: "b", Blocks: []cover.ProfileBlock{{StartLine: 2}}},
-				{FileName: "a"},
-			},
-			map[string]*cover.Profile{
-				"a": {FileName: "a"},
-				"b": {FileName: "b", Blocks: []cover.ProfileBlock{{StartLine: 1}, {StartLine: 2}}},
-			},
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			actual := combine(tc.order)
-			if !reflect.DeepEqual(actual, tc.expected) {
-				t.Errorf("expected %v, got %v", tc.expected, actual)
-			}
-		})
-	}
-}
-
-func TestMaxEndLine(t *testing.T) {
-	// test function maxEndLine
-	testCases := []struct {
-		name      string
-		a, b      cover.ProfileBlock
-		line, col int
-	}{
-		{
-			name: "equal",
-			a:    cover.ProfileBlock{EndLine: 1, EndCol: 1},
-			b:    cover.ProfileBlock{EndLine: 1, EndCol: 1},
-			line: 1,
-			col:  1,
-		},
-		{
-			name: "disjoint",
-			a:    cover.ProfileBlock{EndLine: 2, EndCol: 25},
-			b:    cover.ProfileBlock{EndLine: 1, EndCol: 1},
-			line: 2,
-			col:  25,
-		},
-		{
-			name: "overlapping",
-			a:    cover.ProfileBlock{EndLine: 1, EndCol: 25},
-			b:    cover.ProfileBlock{EndLine: 7, EndCol: 1},
-			line: 7,
-			col:  1,
-		},
-		{
-			name: "same line",
-			a:    cover.ProfileBlock{EndLine: 7, EndCol: 25},
-			b:    cover.ProfileBlock{EndLine: 7, EndCol: 1},
-			line: 7,
-			col:  25,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			line, col := maxEndLine(&tc.a, &tc.b)
-			if line != tc.line || col != tc.col {
-				t.Errorf("expected %d:%d, got %d:%d", tc.line, tc.col, line, col)
-			}
-		})
-	}
-}
-
-func TestOrderedBlocks(t *testing.T) {
-	// test sorting of orderedBlocks
-	testCases := []struct {
-		name     string
-		blocks   []cover.ProfileBlock
-		expected []cover.ProfileBlock
-	}{
-		{
-			name: "basic",
-			blocks: []cover.ProfileBlock{
-				{StartLine: 17, StartCol: 76, EndLine: 19, EndCol: 22, NumStmt: 2, Count: 0},
-			},
-			expected: []cover.ProfileBlock{
-				{StartLine: 17, StartCol: 76, EndLine: 19, EndCol: 22, NumStmt: 2, Count: 0},
-			},
-		},
-		{
-			name: "overlapping",
-			blocks: []cover.ProfileBlock{
-				{StartLine: 17, StartCol: 76, EndLine: 19, EndCol: 22, NumStmt: 2, Count: 0},
-				{StartLine: 16, StartCol: 76, EndLine: 17, EndCol: 22, NumStmt: 2, Count: 0},
-			},
-			expected: []cover.ProfileBlock{
-				{StartLine: 16, StartCol: 76, EndLine: 17, EndCol: 22, NumStmt: 2, Count: 0},
-				{StartLine: 17, StartCol: 76, EndLine: 19, EndCol: 22, NumStmt: 2, Count: 0},
-			},
-		},
-		{
-			name: "same start",
-			blocks: []cover.ProfileBlock{
-				{StartLine: 17, StartCol: 76, EndLine: 19, EndCol: 22, NumStmt: 2, Count: 0},
-				{StartLine: 17, StartCol: 32, EndLine: 17, EndCol: 22, NumStmt: 2, Count: 0},
-			},
-			expected: []cover.ProfileBlock{
-				{StartLine: 17, StartCol: 32, EndLine: 17, EndCol: 22, NumStmt: 2, Count: 0},
-				{StartLine: 17, StartCol: 76, EndLine: 19, EndCol: 22, NumStmt: 2, Count: 0},
-			},
-		},
-		{
-			name: "same start col",
-			blocks: []cover.ProfileBlock{
-				{StartLine: 17, StartCol: 32, EndLine: 19, EndCol: 22, NumStmt: 2, Count: 0},
-				{StartLine: 17, StartCol: 32, EndLine: 17, EndCol: 22, NumStmt: 2, Count: 0},
-			},
-			expected: []cover.ProfileBlock{
-				{StartLine: 17, StartCol: 32, EndLine: 17, EndCol: 22, NumStmt: 2, Count: 0},
-				{StartLine: 17, StartCol: 32, EndLine: 19, EndCol: 22, NumStmt: 2, Count: 0},
-			},
-		},
-		{
-			name: "same end line",
-			blocks: []cover.ProfileBlock{
-				{StartLine: 17, StartCol: 32, EndLine: 17, EndCol: 23, NumStmt: 2, Count: 0},
-				{StartLine: 17, StartCol: 32, EndLine: 17, EndCol: 22, NumStmt: 2, Count: 0},
-			},
-			expected: []cover.ProfileBlock{
-				{StartLine: 17, StartCol: 32, EndLine: 17, EndCol: 22, NumStmt: 2, Count: 0},
-				{StartLine: 17, StartCol: 32, EndLine: 17, EndCol: 23, NumStmt: 2, Count: 0},
-			},
-		},
-		{
-			name: "same end line and col",
-			blocks: []cover.ProfileBlock{
-				{StartLine: 17, StartCol: 32, EndLine: 17, EndCol: 23, NumStmt: 2, Count: 0},
-				{StartLine: 17, StartCol: 32, EndLine: 17, EndCol: 23, NumStmt: 2, Count: 0},
-			},
-			expected: []cover.ProfileBlock{
-				{StartLine: 17, StartCol: 32, EndLine: 17, EndCol: 23, NumStmt: 2, Count: 0},
-				{StartLine: 17, StartCol: 32, EndLine: 17, EndCol: 23, NumStmt: 2, Count: 0},
-			},
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			actual := orderedBlocks(tc.blocks)
-			sort.Sort(actual)
-			if len(actual) != len(tc.expected) {
-				t.Fatal("len wrong", tc.expected, actual)
-			}
-			for i, v := range tc.expected {
-				if v != actual[i] {
-					t.Error("order fail", i, v, actual[i])
+			if test.coverignore != "" {
+				if err := os.WriteFile(defaultIgnoreFile, []byte(test.coverignore), 0o600); err != nil {
+					t.Fatal(err)
 				}
 			}
-		})
-	}
-}
 
-func sp(s string) *string {
-	return &s
-}
-
-func ps(sp *string) string {
-	if sp == nil {
-		return ""
-	}
-	return *sp
-}
-
-func TestLoadProfilesForFiles(t *testing.T) {
-	// test loadProfilesForFiles
-	testCases := []struct {
-		name     string
-		files    []string
-		expected []*cover.Profile
-		err      *string
-	}{
-		{
-			name:  "missing",
-			files: []string{"testdata/notfound.out"},
-			err:   sp("open testdata/notfound.out: no such file or directory"),
-		},
-		{
-			name:     "one",
-			files:    []string{"testdata/cover_1.out"},
-			expected: newProfileOne(),
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			actual, err := loadProfilesForFiles(tc.files)
-			if err != nil {
-				if tc.err == nil || err.Error() != *tc.err {
-					t.Fatalf("unexpected:\n%s\n%s\n", ps(tc.err), err)
-				}
-			} else if tc.err != nil {
-				t.Fatal("expected", err)
-			}
-			if len(actual) != len(tc.expected) {
-				t.Errorf("len wrong %v %+v\n", tc.expected, actual)
+			var stdout, stderr strings.Builder
+			if status := run(test.args, strings.NewReader(test.stdin), &stdout, &stderr); status != test.status {
+				t.Errorf("status %d, want %d", status, test.status)
 			}
 
-			if !reflect.DeepEqual(actual, tc.expected) {
-				t.Errorf("wrong %v %+v\n", tc.expected, actual[0])
+			if got := stdout.String(); got != test.stdout && (!test.stdoutPrefix || !strings.HasPrefix(got, test.stdout)) {
+				t.Errorf("stdout:\n%s\nwant:\n%s", got, test.stdout)
+			}
+
+			if got := stderr.String(); !strings.Contains(got, test.stderr) || (got == "") != (test.stderr == "") {
+				t.Errorf("stderr:\n%s\nwant:\n%s", got, test.stderr)
 			}
 		})
 	}
 }
 
-func TestProcessArgsFiles(t *testing.T) {
-	args := []string{
-		"app",
-		"testdata/cover_1.out",
-		"testdata/cover_2.out",
+// The output can replace one of the profiles, but not if there is a problem with another.
+func TestOutputFile(t *testing.T) {
+	inDirectory(t, map[string]string{"a.out": profileA, "b.out": profileB})
+
+	if status := run([]string{"-o", "a.out", "a.out", "none.out"}, nil, io.Discard, io.Discard); status != exitFailed {
+		t.Errorf("status %d", status)
 	}
-	p, err := processArgs(args, nil)
+
+	if got := readFile(t, "a.out"); got != profileA {
+		t.Errorf("after a failure:\n%s", got)
+	}
+
+	var stdout, stderr strings.Builder
+	if status := run([]string{"a.out", "b.out", "-o", "a.out"}, nil, &stdout, &stderr); status != exitOK {
+		t.Errorf("status %d", status)
+	}
+
+	if got := readFile(t, "a.out"); got != mergedAB {
+		t.Errorf("got:\n%s", got)
+	}
+
+	if stdout.Len()+stderr.Len() > 0 {
+		t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
+	}
+}
+
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+// A full disk must not look like success.
+func TestFailedWrite(t *testing.T) {
+	inDirectory(t, map[string]string{"a.out": profileA})
+
+	for _, args := range [][]string{{"a.out"}, {"--help"}, {"--version"}} {
+		var stderr strings.Builder
+		if status := run(args, nil, brokenWriter{}, &stderr); status != exitFailed {
+			t.Errorf("%q: status %d", args, status)
+		}
+
+		if want := "gocovdedup: write: " + io.ErrClosedPipe.Error() + "\n"; stderr.String() != want {
+			t.Errorf("%q: stderr %q", args, stderr.String())
+		}
+	}
+}
+
+func TestVersion(t *testing.T) {
+	info := &debug.BuildInfo{
+		Main:     debug.Module{Version: "v1.2.3"},
+		Settings: []debug.BuildSetting{{Key: "GOOS", Value: "x"}, {Key: "vcs.revision", Value: "abc"}},
+	}
+
+	if got := versionText(info, "123"); !strings.HasPrefix(got, "gocovdedup v1.2.3\ncommit     abc\nsha256     123\nbuilt      go") {
+		t.Errorf("from Go:\n%s", got)
+	}
+
+	if got := versionText(nil, unknown); !strings.HasPrefix(got, "gocovdedup unknown\ncommit     unknown\n") {
+		t.Errorf("unknown:\n%s", got)
+	}
+
+	t.Cleanup(func() { version, commit = "", "" })
+
+	version, commit = "v2.0.0", "def"
+	if got := versionText(info, unknown); !strings.HasPrefix(got, "gocovdedup v2.0.0\ncommit     def\n") {
+		t.Errorf("from the linker:\n%s", got)
+	}
+}
+
+func TestChecksum(t *testing.T) {
+	inDirectory(t, map[string]string{"abc": "abc"})
+
+	if got := checksum("abc"); got != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
+		t.Errorf("got %s", got)
+	}
+
+	if got := checksum("none"); got != unknown {
+		t.Errorf("got %s", got)
+	}
+}
+
+// The help, the Go documentation and the README each describe every option.
+func TestDocumentation(t *testing.T) {
+	source, _, _ := strings.Cut(readFile(t, "main.go"), "\npackage main")
+	readme := readFile(t, "README.md")
+
+	if !strings.Contains(readme, "```text\n"+usage+"```\n") {
+		t.Error("README.md does not have the text of --help")
+	}
+
+	options := regexp.MustCompile(`(?m)^  (-[a-z]), (--[a-z]+)`).FindAllStringSubmatch(usage, -1)
+	if len(options) != 4 {
+		t.Errorf("the help has %d options", len(options))
+	}
+
+	for _, option := range options {
+		if !strings.Contains(source, "//\t"+option[1]+", "+option[2]) {
+			t.Errorf("the documentation in main.go does not have %s", option[2])
+		}
+
+		for _, name := range option[1:] {
+			if _, err := parseArgs([]string{name, "x", "y"}); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+	}
+}
+
+// Every link in the documents to a file of this repository leads somewhere.
+func TestLinks(t *testing.T) {
+	documents, err := filepath.Glob("*.md")
 	if err != nil {
-		t.Error("unexpected err", err)
-	}
-	if len(p) != 2 {
-		t.Error("profiles len != 2", len(p))
-	}
-}
-
-func TestProcessArgsFilesNone(t *testing.T) {
-	args := []string{
-		"app",
-	}
-	p, err := processArgs(args, nil)
-	if !errors.Is(err, errHelp) {
-		t.Error("unexpected not errHelp", err)
+		t.Fatal(err)
 	}
 
-	if len(p) != 0 {
-		t.Error("profiles len != 0", len(p))
-	}
-}
-
-func TestProcessArgsStdIn(t *testing.T) {
-	f, err := os.Open("testdata/cover_2.out")
-	if err != nil {
-		t.Fatal("open file", err)
-	}
-	defer f.Close()
-	args := []string{
-		"app",
-		"-",
-	}
-
-	p, err := processArgs(args, f)
-	if err != nil {
-		t.Error("unexpected err", err)
-	}
-	if len(p) != 1 {
-		t.Error("profiles len != 1", len(p))
-	}
-}
-
-func TestOverlaps(t *testing.T) {
-	// test overlaps
-	testCases := []struct {
-		name     string
-		b1       cover.ProfileBlock
-		b2       cover.ProfileBlock
-		expected bool
-	}{
-		{
-			name:     "none",
-			expected: true,
-		},
-		{
-			name:     "same",
-			b1:       cover.ProfileBlock{StartLine: 1, StartCol: 1, EndLine: 1, EndCol: 1},
-			b2:       cover.ProfileBlock{StartLine: 1, StartCol: 1, EndLine: 1, EndCol: 1},
-			expected: true,
-		},
-		{
-			name:     "adjacent",
-			b1:       cover.ProfileBlock{StartLine: 1, StartCol: 1, EndLine: 1, EndCol: 1},
-			b2:       cover.ProfileBlock{StartLine: 1, StartCol: 2, EndLine: 1, EndCol: 2},
-			expected: false,
-		},
-		{
-			name:     "overlap",
-			b1:       cover.ProfileBlock{StartLine: 1, StartCol: 1, EndLine: 1, EndCol: 2},
-			b2:       cover.ProfileBlock{StartLine: 1, StartCol: 2, EndLine: 1, EndCol: 3},
-			expected: true,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			actual := overlaps(&tc.b1, &tc.b2)
-			if actual != tc.expected {
-				t.Error("overlaps fail", tc.expected, actual)
+	for _, document := range documents {
+		for _, link := range regexp.MustCompile(`\]\(([^)#:]+)(#[^)]*)?\)`).FindAllStringSubmatch(readFile(t, document), -1) {
+			if _, err := os.Stat(link[1]); err != nil {
+				t.Errorf("%s: %v", document, err)
 			}
-		})
-	}
-}
-
-func TestDeDuplicate(t *testing.T) {
-	disjoint := append(newProfileOne(), newDisjoint()...)
-	disjointExpected := append(newCombined("github.com/repo/gocovdedup/alt.go"), newCombined("")...)
-	overlapped := append(newProfileOne(), newProfileOne()...)
-	// Test the deduplication logic
-	testCases := []struct {
-		name     string
-		profiles []*cover.Profile
-		expected []*cover.Profile
-	}{
-		{
-			name:     "empty",
-			expected: []*cover.Profile{},
-		},
-		{
-			name:     "combined",
-			profiles: newProfileOne(),
-			expected: newCombined(""),
-		},
-		{
-			name:     "disjoint",
-			profiles: disjoint,
-			expected: disjointExpected,
-		},
-		{
-			name:     "overlapped",
-			profiles: overlapped,
-			expected: newCombined(""),
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			actual := deDuplicate(tc.profiles)
-			if len(actual) != len(tc.expected) {
-				t.Fatal("len wrong", tc.expected, actual)
-			}
-			for i, v := range tc.expected {
-				if !reflect.DeepEqual(v, actual[i]) {
-					t.Errorf("order fail %d\n%v\n%v", i, v, actual[i])
-				}
-			}
-		})
+		}
 	}
 }

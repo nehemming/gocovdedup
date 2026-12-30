@@ -1,0 +1,200 @@
+# These run on Linux and Windows only. Run "make check" on a Mac before a release.
+name: CI
+
+on:
+  # The release workflow runs these checks first.
+  workflow_call:
+  pull_request:
+  push:
+    branches: [main]
+  # Weekly, so a newly published vulnerability is found without a push.
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: make ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [deps-check, fmt-check, build-platforms, release-check, snapshot, cover, test-race, fuzz, bench, vuln]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: stable
+          cache-dependency-path: Makefile # there is no go.sum
+      # One run of each benchmark is enough to know that it still works.
+      - run: make ${{ matrix.target }}
+        env:
+          BENCHTIME: 1x
+      # Another installer with the same version, as if this were a release after its candidate.
+      - if: matrix.target == 'snapshot'
+        run: make next-msi
+      - if: matrix.target == 'snapshot'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: |
+            dist/*.deb
+            dist/*.msi
+            dist/next/*.msi
+            dist/windows_windows_arm64_v8.0/gocovdedup.exe
+          if-no-files-found: error
+          retention-days: 1
+      # Pull requests from forks and Dependabot cannot read the token, so only a push to main fails
+      # if the upload does. A release was measured when its commit reached main.
+      - name: Upload coverage to Codecov
+        if: matrix.target == 'cover' && github.ref_type != 'tag'
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7
+        with:
+          files: coverage.out
+          disable_search: true
+          fail_ci_if_error: ${{ github.event_name == 'push' }}
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+  test:
+    name: Tests on ${{ matrix.os }} with Go ${{ matrix.go }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux and Windows, each on AMD64 and Arm.
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm]
+        go: ["1.26", stable] # the first is the version in go.mod
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - run: go test ./...
+      # The finished program, and not only its parts.
+      - run: go run . -o merged.txt testdata/go1.27.out testdata/go1.27.out
+      - run: git diff --no-index --exit-code testdata/go1.27.out merged.txt
+
+  linux-package:
+    name: Install, use and remove on ${{ matrix.os }}
+    needs: check
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: dist
+      - run: make test-deb
+
+  windows-installer:
+    name: Install, use and remove on ${{ matrix.os }}
+    needs: check
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: dist
+      - shell: pwsh
+        run: |
+          function Invoke-Installer($option, $directory) {
+            $run = Start-Process msiexec -ArgumentList $option, $directory\gocovdedup-windows-amd64.msi, /qn, /l*v, log.txt -Wait -PassThru
+            if ($run.ExitCode -ne 0) { Get-Content log.txt; throw "msiexec $option failed: $($run.ExitCode)" }
+          }
+          function Test-InPath { [Environment]::GetEnvironmentVariable('Path', 'Machine') -like '*\gocovdedup\*' }
+
+          function Test-Program($program) {
+            & $program --version
+            if ($LASTEXITCODE -ne 0) { throw 'gocovdedup does not run' }
+            & $program -o merged.txt testdata\go1.27.out testdata\go1.27.out
+            if ($LASTEXITCODE -ne 0) { throw 'gocovdedup does not merge' }
+            if ((Get-FileHash merged.txt).Hash -ne (Get-FileHash testdata\go1.27.out).Hash) { throw 'the result is wrong' }
+          }
+
+          # The installer has the program for AMD64, which Windows on Arm can run too.
+          Invoke-Installer /i dist
+          if (-not (Test-InPath)) { throw 'gocovdedup is not in PATH' }
+          $program = "$env:ProgramFiles\gocovdedup\gocovdedup.exe"
+          Test-Program $program
+
+          # A release has to replace its candidate, although Windows sees the same version.
+          Invoke-Installer /i dist\next
+          Test-Program $program
+          $installed = @(Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -eq gocovdedup)
+          if ($installed.Count -ne 1) { throw "gocovdedup is installed $($installed.Count) times" }
+
+          Invoke-Installer /x dist\next
+          if (Test-Path "$env:ProgramFiles\gocovdedup") { throw 'the program is still there' }
+          if (Test-InPath) { throw 'gocovdedup is still in PATH' }
+      - name: Use the program for Arm
+        if: runner.arch == 'ARM64'
+        shell: pwsh
+        run: |
+          $program = 'dist\windows_windows_arm64_v8.0\gocovdedup.exe'
+          & $program -o merged.txt testdata\go1.27.out testdata\go1.27.out
+          if ($LASTEXITCODE -ne 0) { throw 'gocovdedup does not merge' }
+          if ((Get-FileHash merged.txt).Hash -ne (Get-FileHash testdata\go1.27.out).Hash) { throw 'the result is wrong' }
+
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: stable
+          cache: false
+      # Keep this version the same as GOLANGCI_VERSION in the Makefile.
+      - uses: golangci/golangci-lint-action@cc093231b8ee9ab1ca0dcfd8cd421bed99bc4d2d # v10
+        with:
+          version: v2.14.0
+
+  # The one check that a pull request has to pass, so that GitHub's settings need only its name.
+  passed:
+    name: All checks passed
+    if: always()
+    needs: [check, test, linux-package, windows-installer, lint]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless every job succeeded
+        run: |
+          echo "$RESULTS"
+          [[ "$RESULTS" == "success success success success success" ]]
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}

@@ -1,221 +1,275 @@
-// Package main is the main entry point for the program.
+// Command gocovdedup merges Go coverage profiles into one, in which each block of code appears once.
+//
+// Usage:
+//
+//	gocovdedup [--ignore FILE] [--output FILE] PROFILE...
+//
+// Each PROFILE is a file that "go test -coverprofile" wrote, or - for standard input. Several
+// profiles can be joined together in one file, so this works too:
+//
+//	cat *.out | gocovdedup - > coverage.txt
+//
+// The options are:
+//
+//	-i, --ignore FILE
+//		Leave out the source files that match the patterns in FILE. Without this option,
+//		.coverignore in the current directory is used, if there is one.
+//	-o, --output FILE
+//		Write the result to FILE instead of standard output. FILE can be one of the profiles,
+//		because it is written last.
+//	-v, --version
+//		Show the version, the commit it was built from, and the SHA-256 checksum of this program.
+//	-h, --help
+//		Show the help.
+//
+// Options follow the convention of POSIX and GNU. One dash is for letters, which can be together,
+// and two dashes are for a word. A file can follow directly, as in -oFILE and --output=FILE. After
+// the argument --, everything is a profile, even if it starts with a dash.
+//
+// # Merging
+//
+// Two blocks are the same if they have the same file, start and end. Their counts are added, or, in
+// the mode "set", a block is covered if any profile covers it. Blocks that only touch are never
+// joined, because one can run without the other.
+//
+// Profiles with different modes can be merged. The result then has the mode that says least: "set"
+// before "count", and "count" before "atomic".
+//
+// Different versions of Go can divide the same code into larger or smaller blocks. If the smaller
+// ones have all the statements of the larger one, only they are kept, and its count is added to each.
+// Any other overlap means that the profiles are not of the same source code. The blocks are then all
+// kept, with a warning.
+//
+// # Ignoring files
+//
+// A pattern is matched with the name of a source file as profiles have it, which starts with the
+// import path of its package. The patterns are like those of .gitignore:
+//
+//	*_gen.go              files with such a name, in any directory
+//	mocks/                everything in any directory named mocks
+//	example.com/app/*.go  files in that directory, but not in those below it
+//	**/internal/*.go      files in any directory named internal
+//	!keep_gen.go          do not ignore this one, although an earlier pattern matches it
+//	# text                a comment
+//
+// The last pattern that matches a file decides. There are two differences from .gitignore: only a
+// pattern that ends with / matches a directory, and ! can bring back a file from an ignored one.
+//
+// # Exit status
+//
+// The status is 0 if the result was written, 1 if something failed, and 2 if the arguments are wrong.
 package main
 
 import (
+	"bufio"
+	"cmp"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
-	"sort"
-
-	"golang.org/x/tools/cover"
+	"runtime"
+	"runtime/debug"
 )
 
-var errHelp = errors.New(`usage: gocovdedup [<file1> <file2> ... <fileN>|-]
-files must be in go cover format or if '-' is supplied then read from stdin`)
+const (
+	defaultIgnoreFile = ".coverignore"
+	stdinName         = "-"
+	unknown           = "unknown" // what --version shows for anything that it cannot find out
 
-func processArgs(args []string, stdIn io.Reader) ([]*cover.Profile, error) {
-	var profiles []*cover.Profile
-	switch len(args) {
-	case 1:
-		return nil, errHelp
-	default:
-		var files []string
-		readStdin := false
-		for _, arg := range args[1:] {
-			if arg == "-" {
-				readStdin = true
-			} else {
-				files = append(files, arg)
-			}
-		}
+	exitOK     = 0
+	exitFailed = 1
+	exitUsage  = 2
+)
 
-		if readStdin {
-			stdInProfiles, err := cover.ParseProfilesFromReader(stdIn)
-			if err != nil {
-				return nil, err
-			}
-			profiles = append(profiles, stdInProfiles...)
-		}
+const usage = `gocovdedup merges Go coverage profiles into one, in which each block of code appears once.
 
-		fileProfiles, err := loadProfilesForFiles(files)
-		if err != nil {
-			return nil, err
-		}
+Usage:
 
-		profiles = append(profiles, fileProfiles...)
-	}
+  gocovdedup [--ignore FILE] [--output FILE] PROFILE...
 
-	return profiles, nil
-}
+Each PROFILE is a file that "go test -coverprofile" wrote, or - for standard input.
 
-func loadProfilesForFiles(files []string) ([]*cover.Profile, error) {
-	profiles := []*cover.Profile{}
-	for _, file := range files {
-		profile, err := cover.ParseProfiles(file)
-		if err != nil {
-			return nil, err
-		}
-		profiles = append(profiles, profile...)
-	}
-	return profiles, nil
-}
+Options:
 
-type orderedBlocks []cover.ProfileBlock
+  -i, --ignore FILE  leave out the source files that match the patterns in FILE
+                     (default .coverignore, if there is one)
+  -o, --output FILE  write the result to FILE instead of standard output
+  -v, --version      show the version, commit and checksum of this program
+  -h, --help         show this help
 
-func (b orderedBlocks) Len() int      { return len(b) }
-func (b orderedBlocks) Swap(i, j int) { b[i], b[j] = b[j], b[i] }
-func (b orderedBlocks) Less(i, j int) bool {
-	if b[i].StartLine < b[j].StartLine {
-		return true
-	}
+Examples:
 
-	if b[i].StartLine == b[j].StartLine {
-		if b[i].StartCol < b[j].StartCol {
-			return true
-		}
-		if b[i].StartCol == b[j].StartCol {
-			if b[i].EndLine < b[j].EndLine {
-				return true
-			}
-			if b[i].EndLine == b[j].EndLine {
-				if b[i].EndCol < b[j].EndCol {
-					return true
-				}
-			}
-		}
-	}
+  gocovdedup -o coverage.txt unit.out integration.out
+  cat *.out | gocovdedup - > coverage.txt
 
-	return false
-}
+More: https://github.com/nehemming/gocovdedup
+`
 
-func maxEndLine(b1, b2 *cover.ProfileBlock) (int, int) {
-	if b1.EndLine > b2.EndLine {
-		return b1.EndLine, b1.EndCol
-	}
-	if b2.EndLine > b1.EndLine {
-		return b2.EndLine, b2.EndCol
-	}
-	if b1.EndCol > b2.EndCol {
-		return b1.EndLine, b1.EndCol
-	}
-	return b2.EndLine, b2.EndCol
-}
-
-func combine(profiles []*cover.Profile) map[string]*cover.Profile {
-	fileMap := make(map[string]*cover.Profile)
-
-	// combine all blocks by file name
-	for _, profile := range profiles {
-		if p, found := fileMap[profile.FileName]; found {
-			p.Blocks = append(p.Blocks, profile.Blocks...)
-		} else {
-			fileMap[profile.FileName] = profile
-		}
-	}
-
-	return fileMap
-}
-
-type byFileName []*cover.Profile
-
-func (p byFileName) Len() int           { return len(p) }
-func (p byFileName) Less(i, j int) bool { return p[i].FileName < p[j].FileName }
-func (p byFileName) Swap(i, j int)      { p[i], p[j] = p[j], p[i] }
-
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-
-func overlaps(b1, b2 *cover.ProfileBlock) bool {
-	// return true if b2 overlaps b1
-	if b1.EndLine < b2.StartLine {
-		return false
-	}
-	if b1.EndLine > b2.StartLine {
-		return true
-	}
-	return b1.EndCol >= b2.StartCol
-}
-
-func deDuplicate(profiles []*cover.Profile) []*cover.Profile {
-	combined := combine(profiles)
-
-	result := make([]*cover.Profile, 0, len(combined))
-
-	// dedup blocks
-	for _, profile := range combined {
-		sort.Sort(orderedBlocks(profile.Blocks))
-
-		// dedup blocks
-		deduped := make([]cover.ProfileBlock, 0, len(profile.Blocks))
-		var current *cover.ProfileBlock
-		for _, blockIterator := range profile.Blocks {
-			block := blockIterator
-			if current == nil {
-				current = &block
-				continue
-			}
-			if overlaps(current, &block) {
-				// merge blocks as overlapping
-				current.EndLine, current.EndCol = maxEndLine(current, &block)
-				current.NumStmt = max(current.NumStmt, block.NumStmt)
-				current.Count = max(current.Count, block.Count)
-			} else {
-				deduped = append(deduped, *current)
-				current = &block
-			}
-		}
-		if current != nil {
-			deduped = append(deduped, *current)
-		}
-
-		profile.Blocks = deduped
-		result = append(result, profile)
-	}
-
-	sort.Sort(byFileName(result))
-	return result
-}
-
-func printProfile(profile *cover.Profile, w io.Writer) {
-	// name.go:line.column,line.column numberOfStatements count
-	name := profile.FileName
-	for _, block := range profile.Blocks {
-		fmt.Fprintf(w, "%s:%d.%d,%d.%d %d %d\n", name, block.StartLine, block.StartCol, block.EndLine, block.EndCol, block.NumStmt, block.Count)
-	}
-}
-
-func printProfiles(profiles []*cover.Profile, w io.Writer) {
-	if len(profiles) > 0 {
-		fmt.Fprintf(w, "mode: %s\n", profiles[0].Mode)
-	}
-
-	for _, profile := range profiles {
-		printProfile(profile, w)
-	}
-}
-
-func checkError(err error, w io.Writer, exit func(code int)) {
-	if err != nil {
-		if errors.Is(err, errHelp) {
-			fmt.Fprintln(w, err)
-			exit(99)
-			return
-		}
-
-		fmt.Fprintln(w, err)
-		exit(1)
-	}
-}
+// The linker sets these. See .goreleaser.yaml.
+var (
+	version string
+	commit  string
+)
 
 func main() {
-	profiles, err := processArgs(os.Args, os.Stdin)
-	checkError(err, os.Stderr, os.Exit)
-	profiles, err = filterProfiles(profiles, ".coverignore")
-	checkError(err, os.Stderr, os.Exit)
-	printProfiles(deDuplicate(profiles), os.Stdout)
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+// run is the whole program. It returns the exit status.
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	opts, err := parseArgs(args)
+
+	switch {
+	case err != nil:
+		_ = printText(stderr, fmt.Sprintf("gocovdedup: %v\nRun \"gocovdedup --help\" for how to use it.\n", err))
+
+		return exitUsage
+	case opts.showHelp:
+		err = printText(stdout, usage)
+	case opts.showVersion:
+		info, _ := debug.ReadBuildInfo()
+		program, _ := os.Executable() // without a name, there is no checksum
+		err = printText(stdout, versionText(info, checksum(program)))
+	default:
+		err = merge(opts, stdin, stdout, stderr)
+	}
+
+	if err != nil {
+		_ = printText(stderr, fmt.Sprintf("gocovdedup: %v\n", err))
+
+		return exitFailed
+	}
+
+	return exitOK
+}
+
+func printText(w io.Writer, text string) error {
+	if _, err := io.WriteString(w, text); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+
+	return nil
+}
+
+// merge reads every profile before it writes anything, so a problem never leaves half a result.
+func merge(opts options, stdin io.Reader, stdout, stderr io.Writer) error {
+	ignored, err := loadIgnoreFile(opts.ignoreFile)
+	if err != nil {
+		return err
+	}
+
+	merged := newProfile(ignored.match)
+
+	for _, name := range opts.profiles {
+		if err := readProfile(merged, name, stdin); err != nil {
+			return err
+		}
+	}
+
+	for _, conflict := range merged.resolve() {
+		_ = printText(stderr, fmt.Sprintf(
+			"gocovdedup: warning: %s: blocks overlap, so the profiles may be of different versions of this file\n", conflict))
+	}
+
+	if opts.output == "" {
+		return writeProfile(merged, stdout)
+	}
+
+	return writeFile(merged, opts.output)
+}
+
+// loadIgnoreFile reads the patterns in the named file. With no name, it uses the default file, which
+// does not have to exist.
+func loadIgnoreFile(name string) (*ignoreList, error) {
+	file, err := os.Open(cmp.Or(name, defaultIgnoreFile))
+	if name == "" && errors.Is(err, fs.ErrNotExist) {
+		return &ignoreList{}, nil
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("ignore file: %w", err)
+	}
+	defer file.Close() //nolint:errcheck // it was only read
+
+	ignored, err := parseIgnoreList(file)
+	if err != nil {
+		return nil, fmt.Errorf("ignore file %s: %w", file.Name(), err)
+	}
+
+	return ignored, nil
+}
+
+func readProfile(merged *profile, name string, stdin io.Reader) error {
+	if name == stdinName {
+		if err := merged.read(stdin); err != nil {
+			return fmt.Errorf("standard input: %w", err)
+		}
+
+		return nil
+	}
+
+	file, err := os.Open(name) //nolint:gosec // the user chose this file
+	if err != nil {
+		return fmt.Errorf("profile: %w", err)
+	}
+	defer file.Close() //nolint:errcheck // it was only read
+
+	if err := merged.read(file); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+
+	return nil
+}
+
+func writeProfile(merged *profile, w io.Writer) error {
+	buffered := bufio.NewWriter(w)
+	merged.write(buffered)
+
+	if err := buffered.Flush(); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+
+	return nil
+}
+
+func writeFile(merged *profile, name string) error {
+	file, err := os.Create(name) //nolint:gosec // the user chose this file
+	if err != nil {
+		return fmt.Errorf("output: %w", err)
+	}
+
+	// Some file systems report a failed write only when the file is closed.
+	return errors.Join(writeProfile(merged, file), file.Close())
+}
+
+// versionText describes this build. The linker sets the version and commit of a release. For any
+// other build, such as with go install, it is what Go recorded.
+func versionText(info *debug.BuildInfo, sum string) string {
+	builtVersion, builtCommit := version, commit
+
+	if info != nil {
+		builtVersion = cmp.Or(builtVersion, info.Main.Version)
+
+		for _, setting := range info.Settings {
+			if setting.Key == "vcs.revision" {
+				builtCommit = cmp.Or(builtCommit, setting.Value)
+			}
+		}
+	}
+
+	return fmt.Sprintf("gocovdedup %s\ncommit     %s\nsha256     %s\nbuilt      %s %s/%s\n",
+		cmp.Or(builtVersion, unknown), cmp.Or(builtCommit, unknown), sum, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+}
+
+// checksum returns the SHA-256 checksum of a file, to compare with SHA256SUMS of a release. The rest
+// of the version is useful without it, so it is no error if the file cannot be read.
+func checksum(name string) string {
+	content, err := os.ReadFile(name) //nolint:gosec // this is the program itself
+	if err != nil {
+		return unknown
+	}
+
+	return fmt.Sprintf("%x", sha256.Sum256(content))
 }
