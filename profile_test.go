@@ -170,6 +170,12 @@ func TestOverlap(t *testing.T) {
 			want:     "a.go:1.1,9.1 1 1\na.go:2.1,5.1 1 0\na.go:4.1,6.1 1 0\n",
 			conflict: true,
 		},
+		{
+			name:     "a conflict leaves blocks that could be divided",
+			blocks:   "a.go:1.1,8.1 1 1\na.go:2.1,9.1 1 0\na.go:3.1,4.1 1 0\n",
+			want:     "a.go:1.1,8.1 1 1\na.go:2.1,9.1 1 0\na.go:3.1,4.1 1 0\n",
+			conflict: true,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -181,6 +187,10 @@ func TestOverlap(t *testing.T) {
 
 			if want := test.conflict; want != slices.Equal(conflicts, []string{"a.go"}) {
 				t.Errorf("conflicts %q, want one: %t", conflicts, want)
+			}
+
+			if again, _ := mergeText(t, got); again != got {
+				t.Errorf("merged again:\n%s", again)
 			}
 		})
 	}
@@ -318,6 +328,7 @@ func FuzzMerge(f *testing.F) {
 		"mode: set\na.go:1.1,2.1 1 1\na.go:2.1,3.1 1 0\n",
 		"mode: count\na.go:1.1,9.1 3 5\na.go:2.1,3.1 1 1\na.go:5.1,6.1 2 0\nmode: atomic\nb.go:1.1,2.1 1 1\n",
 		"mode: count\na.go:1.1,5.1 1 1\na.go:3.1,9.1 1 0\n",
+		"mode: count\na.go:1.1,8.1 1 1\na.go:2.1,9.1 1 0\na.go:3.1,4.1 1 0\n",
 	} {
 		f.Add(seed)
 	}

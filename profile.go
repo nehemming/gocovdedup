@@ -200,13 +200,28 @@ func (f *sourceFile) resolve() bool {
 	slices.SortFunc(f.blocks, func(a, b block) int { return a.compare(b.span) })
 	f.index = nil // the blocks have moved, and nothing is added after this
 
-	consistent := true
-	kept := f.blocks[:0]
+	// With a conflict, it is not known which blocks are right, so this looks for one before it
+	// changes any.
+	divided := make(map[int][]int)
 
 	for i, b := range f.blocks {
 		inside, overlapping := divide(b, f.blocks[i+1:])
-		if len(inside) == 0 {
-			consistent = consistent && !overlapping
+		if len(inside) > 0 {
+			divided[i] = inside
+		} else if overlapping {
+			return false
+		}
+	}
+
+	if len(divided) == 0 {
+		return true
+	}
+
+	kept := f.blocks[:0]
+
+	for i, b := range f.blocks {
+		inside, found := divided[i]
+		if !found {
 			kept = append(kept, b)
 
 			continue
@@ -221,7 +236,7 @@ func (f *sourceFile) resolve() bool {
 
 	f.blocks = kept
 
-	return consistent
+	return true
 }
 
 // divide finds the blocks that b consists of, among those that follow it. It finds none if they do

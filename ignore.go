@@ -112,12 +112,8 @@ func compileGlob(glob string) (*regexp.Regexp, error) {
 
 	expression.WriteString(`\z`)
 
-	compiled, err := regexp.Compile(expression.String())
-	if err != nil {
-		return nil, errPattern // such as the range [z-a]
-	}
-
-	return compiled, nil
+	// Everything from the pattern was checked and escaped above, so this is always valid.
+	return regexp.MustCompile(expression.String()), nil
 }
 
 // translate turns the first part of a pattern into a regular expression, and returns how long that
@@ -139,46 +135,72 @@ func translate(glob string, start bool) (expression string, length int, err erro
 	default:
 		character, length := nextCharacter(glob)
 
-		return regexp.QuoteMeta(character), length, nil
+		return regexp.QuoteMeta(string(character)), length, nil
 	}
 }
 
-// translateClass translates a set of characters, such as [a-z] or [!0-9].
+// translateClass translates a set of characters, such as [a-z] or [!0-9]. No set matches a slash.
 func translateClass(glob string) (expression string, length int, err error) {
 	at, class := 1, `[`
 	if strings.HasPrefix(glob, "[!") || strings.HasPrefix(glob, "[^") {
 		at, class = 2, `[^/`
 	}
 
+	empty := class == `[`
+
 	for first := at; at < len(glob); {
-		switch {
-		case glob[at] == ']' && at > first: // one that comes first is part of the set
-			return class + `]`, at + 1, nil
-		case glob[at] == '-' && at > first: // a range, unless it comes first
-			class += `-`
-			at++
-		default:
-			character, length := nextCharacter(glob[at:])
-			for _, r := range character {
-				class += fmt.Sprintf(`\x{%x}`, r) // has no special meaning, whatever it is
+		if glob[at] == ']' && at > first { // one that comes first is part of the set
+			if empty {
+				return `[^\x00-\x{10FFFF}]`, at + 1, nil // matches nothing
 			}
 
-			at += length
+			return class + `]`, at + 1, nil
+		}
+
+		low, size := nextCharacter(glob[at:])
+		at += size
+		high := low
+
+		// A - is a range, unless it comes first or last.
+		if rest := glob[at:]; len(rest) > 1 && rest[0] == '-' && rest[1] != ']' {
+			high, size = nextCharacter(rest[1:])
+			at += 1 + size
+		}
+
+		if low > high {
+			return "", 0, errPattern
+		}
+
+		if part := characterRange(low, high); part != "" {
+			class, empty = class+part, false
 		}
 	}
 
 	return "", 0, errPattern
 }
 
+// characterRange returns the inside of a set in a regular expression, without the slash if that is
+// in the range. It uses numbers, because those have no special meaning.
+func characterRange(low, high rune) string {
+	switch {
+	case low > high:
+		return ""
+	case low <= '/' && '/' <= high:
+		return characterRange(low, '/'-1) + characterRange('/'+1, high)
+	default:
+		return fmt.Sprintf(`\x{%x}-\x{%x}`, low, high)
+	}
+}
+
 // nextCharacter returns the first character of a pattern, without the backslash that it may have
 // before it, and the length of both.
-func nextCharacter(glob string) (character string, length int) {
+func nextCharacter(glob string) (character rune, length int) {
 	backslash := 0
 	if len(glob) > 1 && glob[0] == '\\' {
 		backslash = 1
 	}
 
-	_, size := utf8.DecodeRuneInString(glob[backslash:])
+	character, size := utf8.DecodeRuneInString(glob[backslash:])
 
-	return glob[backslash : backslash+size], backslash + size
+	return character, backslash + size
 }

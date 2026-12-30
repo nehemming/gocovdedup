@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime/debug"
 	"strings"
@@ -119,6 +120,27 @@ func TestOutputFile(t *testing.T) {
 
 	if stdout.Len()+stderr.Len() > 0 {
 		t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
+	}
+}
+
+func TestArguments(t *testing.T) {
+	for _, test := range []struct {
+		args []string
+		want options
+	}{
+		{[]string{"-o", "--", "a", "-ignore", "p"}, options{output: "--", ignoreFile: "p", profiles: []string{"a"}}},
+		{[]string{"-ignore", "--", "-o", "c", "a"}, options{output: "c", ignoreFile: "--", profiles: []string{"a"}}},
+		{[]string{"-o", "-o", "--", "-a", "--"}, options{output: "-o", profiles: []string{"-a", "--"}}},
+		{[]string{"--o=c", "a", "--", "-ignore"}, options{output: "c", profiles: []string{"a", "-ignore"}}},
+		{[]string{"-", "-o", "-"}, options{output: "-", profiles: []string{"-"}}},
+	} {
+		if got, err := parseArgs(test.args); err != nil || !reflect.DeepEqual(got, test.want) {
+			t.Errorf("%q: got %+v, %v", test.args, got, err)
+		}
+	}
+
+	if _, err := parseArgs([]string{"a", "-o"}); err == nil {
+		t.Error("-o without a file is accepted")
 	}
 }
 

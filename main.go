@@ -67,6 +67,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"strings"
 )
 
 const (
@@ -167,24 +168,28 @@ func parseArgs(args []string) (options, error) {
 	flags.StringVar(&opts.output, "o", "", "")
 	flags.BoolVar(&opts.showVersion, "version", false, "")
 
-	for {
-		if err := flags.Parse(args); err != nil {
+	for len(args) > 0 {
+		arg := args[0]
+		if arg == "--" {
+			opts.profiles = append(opts.profiles, args[1:]...)
+
+			break
+		}
+
+		if arg == stdinName || !strings.HasPrefix(arg, "-") {
+			opts.profiles = append(opts.profiles, arg)
+			args = args[1:]
+
+			continue
+		}
+
+		// One option at a time, with its value, which can be anything, even "--".
+		length := min(optionLength(flags, arg), len(args))
+		if err := flags.Parse(args[:length]); err != nil {
 			return options{}, err //nolint:wrapcheck // the message is complete, and run looks for ErrHelp
 		}
 
-		rest := flags.Args()
-		if len(rest) == 0 {
-			break
-		}
-
-		if parsed := len(args) - len(rest); parsed > 0 && args[parsed-1] == "--" {
-			opts.profiles = append(opts.profiles, rest...)
-
-			break
-		}
-
-		opts.profiles = append(opts.profiles, rest[0])
-		args = rest[1:]
+		args = args[length:]
 	}
 
 	if len(opts.profiles) == 0 && !opts.showVersion {
@@ -192,6 +197,20 @@ func parseArgs(args []string) (options, error) {
 	}
 
 	return opts, nil
+}
+
+// optionLength returns 2 if the value of an option is the next argument, and otherwise 1.
+func optionLength(flags *flag.FlagSet, arg string) int {
+	option := flags.Lookup(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"))
+	if option == nil { // such as -o=FILE, -help, or one that does not exist
+		return 1
+	}
+
+	if value, ok := option.Value.(interface{ IsBoolFlag() bool }); ok && value.IsBoolFlag() {
+		return 1
+	}
+
+	return 2
 }
 
 // merge reads every profile before it writes anything, so a problem never leaves half a result.

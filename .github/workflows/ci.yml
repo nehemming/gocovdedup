@@ -39,6 +39,9 @@ jobs:
       - run: make ${{ matrix.target }}
         env:
           BENCHTIME: 1x
+      # Another installer with the same version, as if this were a release after its candidate.
+      - if: matrix.target == 'snapshot'
+        run: make next-msi
       - if: matrix.target == 'snapshot'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -46,6 +49,7 @@ jobs:
           path: |
             dist/*.deb
             dist/*.msi
+            dist/next/*.msi
             dist/windows_windows_arm64_v8.0/gocovdedup.exe
           if-no-files-found: error
           retention-days: 1
@@ -125,8 +129,8 @@ jobs:
           path: dist
       - shell: pwsh
         run: |
-          function Invoke-Installer($option) {
-            $run = Start-Process msiexec -ArgumentList $option, dist\gocovdedup-windows-amd64.msi, /qn, /l*v, log.txt -Wait -PassThru
+          function Invoke-Installer($option, $directory) {
+            $run = Start-Process msiexec -ArgumentList $option, $directory\gocovdedup-windows-amd64.msi, /qn, /l*v, log.txt -Wait -PassThru
             if ($run.ExitCode -ne 0) { Get-Content log.txt; throw "msiexec $option failed: $($run.ExitCode)" }
           }
           function Test-InPath { [Environment]::GetEnvironmentVariable('Path', 'Machine') -like '*\gocovdedup\*' }
@@ -140,12 +144,18 @@ jobs:
           }
 
           # The installer has the program for AMD64, which Windows on Arm can run too.
-          Invoke-Installer /i
+          Invoke-Installer /i dist
           if (-not (Test-InPath)) { throw 'gocovdedup is not in PATH' }
           $program = "$env:ProgramFiles\gocovdedup\gocovdedup.exe"
           Test-Program $program
 
-          Invoke-Installer /x
+          # A release has to replace its candidate, although Windows sees the same version.
+          Invoke-Installer /i dist\next
+          Test-Program $program
+          $installed = @(Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -eq gocovdedup)
+          if ($installed.Count -ne 1) { throw "gocovdedup is installed $($installed.Count) times" }
+
+          Invoke-Installer /x dist\next
           if (Test-Path "$env:ProgramFiles\gocovdedup") { throw 'the program is still there' }
           if (Test-InPath) { throw 'gocovdedup is still in PATH' }
       - name: Use the program for Arm

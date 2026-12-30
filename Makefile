@@ -25,7 +25,7 @@ check: deps-check fmt-check build-platforms release-check lint cover test-race f
 .PHONY: deps-check
 deps-check: ## Fail if go.mod is not tidy or there is a dependency
 	$(GO) mod tidy -diff
-	@found="$$($(GO) list -m all | tail -n +2)"; if [ -n "$$found" ]; then \
+	@found="$$($(GO) list -m -f '{{if not .Main}}{{.}}{{end}}' all)" || exit 1; if [ -n "$$found" ]; then \
 		echo "there should be no dependencies, found:"; echo "$$found"; exit 1; fi
 
 .PHONY: build
@@ -42,7 +42,7 @@ fmt: ## Format the code
 
 .PHONY: fmt-check
 fmt-check: ## Fail if any file is not formatted
-	@files="$$(gofmt -l *.go testdata)"; if [ -n "$$files" ]; then \
+	@files="$$(gofmt -l *.go testdata)" || exit 1; if [ -n "$$files" ]; then \
 		echo "not formatted, run 'make fmt':"; echo "$$files"; exit 1; fi
 
 .PHONY: build-platforms
@@ -75,8 +75,10 @@ cover: ## Run the tests and the program, and fail if coverage drops below MIN_CO
 	GOCOVERDIR=$(COVER)/data $(COVER)/gocovdedup -version
 	$(GO) tool covdata textfmt -i=$(COVER)/data -o=$(COVER)/program.out
 	$(GO) run . -o coverage.out $(COVER)/tests.out $(COVER)/program.out
-	@$(GO) tool cover -func=coverage.out | awk '/^total:/ {sub("%", "", $$3); print "coverage: " $$3 "%"; \
-		if ($$3 + 0 < $(MIN_COVERAGE)) {print "below the minimum of $(MIN_COVERAGE)%"; exit 1}}'
+	$(GO) tool cover -func=coverage.out >$(COVER)/report.txt
+	@awk '/^total:/ {sub("%", "", $$3); total = $$3} \
+		END {if (total == "") {print "there is no total"; exit 1}; print "coverage: " total "%"; \
+		if (total + 0 < $(MIN_COVERAGE)) {print "below the minimum of $(MIN_COVERAGE)%"; exit 1}}' $(COVER)/report.txt
 
 .PHONY: bench
 bench: ## Run the benchmarks, each for BENCHTIME
@@ -101,6 +103,13 @@ release-check: ## Check the GoReleaser configuration
 .PHONY: snapshot
 snapshot: $(TOOLS) ## Build all of a release in dist, without publishing
 	$(GORELEASER) release --snapshot --clean
+
+.PHONY: next-msi
+next-msi: ## Make a second Windows installer from "make snapshot", with the same version, to test replacing the first
+	mkdir -p dist/next/program
+	cp dist/windows_windows_amd64_v1/gocovdedup.exe dist/next/program
+	version=$$(jq -r '.tag | ltrimstr("v") | split("-")[0]' dist/metadata.json) && \
+		sh installer/build-msi.sh '$(CURDIR)/dist/next/program/gocovdedup.exe' amd64 "$$version" true
 
 .PHONY: test-deb
 test-deb: ## Install, use and remove the package from "make snapshot" in Ubuntu and Debian

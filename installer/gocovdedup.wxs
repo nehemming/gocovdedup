@@ -4,7 +4,9 @@
   <!-- UpgradeCode is how Windows knows that a later version replaces this one. Never change it. -->
   <Product Id="*" Name="gocovdedup" Manufacturer="Neil Hemming" Language="1033" Version="$(var.Version)" UpgradeCode="10142B46-C72D-4599-B844-53769FAC44CC">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Description="gocovdedup $(var.Version)" />
-    <MajorUpgrade DowngradeErrorMessage="A later version of gocovdedup is already installed." />
+    <!-- A version for Windows has only numbers, so v1.2.3-rc.1 and v1.2.3 are both 1.2.3 to it. The same
+         version has to replace itself, or both would be installed. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A later version of gocovdedup is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/nehemming/gocovdedup" />
