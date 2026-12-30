@@ -1,0 +1,14 @@
+# There are no Go modules to update.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    # Wait before taking a new version, so that a harmful release has time to be found.
+    # This does not delay security updates.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
