@@ -22,6 +22,8 @@
 //	-h, -help
 //		Show the help.
 //
+// Two dashes work too, such as --version.
+//
 // # Merging
 //
 // Two blocks are the same if they have the same file, start and end. Their counts are added, or, in
@@ -96,6 +98,8 @@ Options:
   -o FILE       write the result to FILE instead of standard output
   -version      show the version, commit and checksum of this program
   -h, -help     show this help
+
+Two dashes work too, such as --version.
 
 Examples:
 

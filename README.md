@@ -116,6 +116,8 @@ Options:
   -version      show the version, commit and checksum of this program
   -h, -help     show this help
 
+Two dashes work too, such as --version.
+
 Examples:
 
   gocovdedup -o coverage.txt unit.out integration.out

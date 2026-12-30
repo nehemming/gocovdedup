@@ -59,8 +59,10 @@ func TestRun(t *testing.T) {
 		{name: "everything ignored", args: []string{"a.out"}, coverignore: "*", stdout: "mode: set\n"},
 		{name: "warning", args: []string{"overlap.out"}, stdout: files["overlap.out"], stderr: "warning: x.org/a.go: blocks overlap"},
 		{name: "help", args: []string{"-help"}, stdout: usage},
+		{name: "help with two dashes", args: []string{"--help"}, stdout: usage},
 		{name: "short help", args: []string{"-h"}, stdout: usage},
 		{name: "version", args: []string{"-version"}, stdout: "gocovdedup ", stdoutPrefix: true},
+		{name: "version with two dashes", args: []string{"--version"}, stdout: "gocovdedup ", stdoutPrefix: true},
 
 		{name: "no arguments", status: exitUsage, stderr: "no profiles given\nRun \"gocovdedup -help\""},
 		{name: "unknown option", args: []string{"-x"}, status: exitUsage, stderr: "flag provided but not defined: -x"},
