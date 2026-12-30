@@ -170,19 +170,31 @@ func TestVersion(t *testing.T) {
 		Settings: []debug.BuildSetting{{Key: "GOOS", Value: "x"}, {Key: "vcs.revision", Value: "abc"}},
 	}
 
-	if got := versionText(info); !strings.HasPrefix(got, "gocovdedup v1.2.3\ncommit     abc\nbuilt      go") {
+	if got := versionText(info, "123"); !strings.HasPrefix(got, "gocovdedup v1.2.3\ncommit     abc\nsha256     123\nbuilt      go") {
 		t.Errorf("from Go:\n%s", got)
 	}
 
-	if got := versionText(nil); !strings.HasPrefix(got, "gocovdedup unknown\ncommit     unknown\n") {
+	if got := versionText(nil, unknown); !strings.HasPrefix(got, "gocovdedup unknown\ncommit     unknown\n") {
 		t.Errorf("unknown:\n%s", got)
 	}
 
 	t.Cleanup(func() { version, commit = "", "" })
 
 	version, commit = "v2.0.0", "def"
-	if got := versionText(info); !strings.HasPrefix(got, "gocovdedup v2.0.0\ncommit     def\n") {
+	if got := versionText(info, unknown); !strings.HasPrefix(got, "gocovdedup v2.0.0\ncommit     def\n") {
 		t.Errorf("from the linker:\n%s", got)
+	}
+}
+
+func TestChecksum(t *testing.T) {
+	inDirectory(t, map[string]string{"abc": "abc"})
+
+	if got := checksum("abc"); got != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
+		t.Errorf("got %s", got)
+	}
+
+	if got := checksum("none"); got != unknown {
+		t.Errorf("got %s", got)
 	}
 }
 

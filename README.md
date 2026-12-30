@@ -113,7 +113,7 @@ Options:
   -ignore FILE  leave out the source files that match the patterns in FILE
                 (default .coverignore, if there is one)
   -o FILE       write the result to FILE instead of standard output
-  -version      show the version
+  -version      show the version, commit and checksum of this program
   -h, -help     show this help
 
 Examples:
@@ -187,6 +187,8 @@ To make sure that a download is genuine, use the [GitHub CLI](https://cli.github
 ```bash
 gh attestation verify gocovdedup-linux-amd64.deb --repo nehemming/gocovdedup --signer-workflow nehemming/gocovdedup/.github/workflows/release.yml --source-ref refs/tags/v1.2.3
 ```
+
+`gocovdedup -version` shows the version, the commit and the SHA-256 checksum of a program that you already have. Compare the checksum with `SHA256SUMS` in the release, which lists the programs themselves, and not only the installers. This finds a damaged copy, but only the check above proves where a program came from.
 
 Or use [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/), which needs no GitHub account. Download `gocovdedup.sigstore.json` from the release as well:
 

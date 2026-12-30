@@ -18,7 +18,7 @@
 //		Write the result to FILE instead of standard output. FILE can be one of the profiles,
 //		because it is written last.
 //	-version
-//		Show the version.
+//		Show the version, the commit it was built from, and the SHA-256 checksum of this program.
 //	-h, -help
 //		Show the help.
 //
@@ -59,6 +59,7 @@ package main
 import (
 	"bufio"
 	"cmp"
+	"crypto/sha256"
 	"errors"
 	"flag"
 	"fmt"
@@ -73,6 +74,7 @@ import (
 const (
 	defaultIgnoreFile = ".coverignore"
 	stdinName         = "-"
+	unknown           = "unknown" // what -version shows for anything that it cannot find out
 
 	exitOK     = 0
 	exitFailed = 1
@@ -92,7 +94,7 @@ Options:
   -ignore FILE  leave out the source files that match the patterns in FILE
                 (default .coverignore, if there is one)
   -o FILE       write the result to FILE instead of standard output
-  -version      show the version
+  -version      show the version, commit and checksum of this program
   -h, -help     show this help
 
 Examples:
@@ -136,7 +138,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	case opts.showVersion:
 		info, _ := debug.ReadBuildInfo()
-		err = printText(stdout, versionText(info))
+		program, _ := os.Executable() // without a name, there is no checksum
+		err = printText(stdout, versionText(info, checksum(program)))
 	default:
 		err = merge(opts, stdin, stdout, stderr)
 	}
@@ -306,7 +309,7 @@ func writeFile(merged *profile, name string) error {
 
 // versionText describes this build. The linker sets the version and commit of a release. For any
 // other build, such as with go install, it is what Go recorded.
-func versionText(info *debug.BuildInfo) string {
+func versionText(info *debug.BuildInfo, sum string) string {
 	builtVersion, builtCommit := version, commit
 
 	if info != nil {
@@ -319,6 +322,17 @@ func versionText(info *debug.BuildInfo) string {
 		}
 	}
 
-	return fmt.Sprintf("gocovdedup %s\ncommit     %s\nbuilt      %s %s/%s\n",
-		cmp.Or(builtVersion, "unknown"), cmp.Or(builtCommit, "unknown"), runtime.Version(), runtime.GOOS, runtime.GOARCH)
+	return fmt.Sprintf("gocovdedup %s\ncommit     %s\nsha256     %s\nbuilt      %s %s/%s\n",
+		cmp.Or(builtVersion, unknown), cmp.Or(builtCommit, unknown), sum, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+}
+
+// checksum returns the SHA-256 checksum of a file, to compare with SHA256SUMS of a release. The rest
+// of the version is useful without it, so it is no error if the file cannot be read.
+func checksum(name string) string {
+	content, err := os.ReadFile(name) //nolint:gosec // this is the program itself
+	if err != nil {
+		return unknown
+	}
+
+	return fmt.Sprintf("%x", sha256.Sum256(content))
 }
