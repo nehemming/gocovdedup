@@ -47,13 +47,14 @@ Two tests compare gocovdedup with the tools that it has to agree with:
 | A change reaches `main` | The same. This does not make a release |
 | A version tag, such as `v1.2.3`, is pushed | The checks run again, and then the version is built and published |
 | Every Monday | The checks run, to find new vulnerabilities in Go |
+| Every week | CodeQL scans `main` again, and Dependabot looks for updates |
 
 The tests run on Linux and Windows, each on AMD64 and Arm, with the oldest supported version of Go and the latest. GitHub also builds a snapshot, and installs, uses and removes its packages for Windows, Ubuntu and Debian on both kinds of processor. No workflow uses a Mac, because GitHub has too few, so before a release, run `make check` on a Mac.
 
 ## Releasing
 
 1. In `CHANGELOG.md`, change the heading `Unreleased` to the version. Merge that.
-2. Tag that commit on `main` with the version, and push the tag:
+2. Wait until every check of that commit on `main` has passed, CodeQL included. GitHub refuses the tag until then. Tag the commit with the version, and push the tag:
 
    ```bash
    git switch main && git pull
@@ -92,6 +93,7 @@ Do this once, in the repository's settings on GitHub, before the first release:
 
 - **A ruleset for the `main` branch:** require a pull request with all conversations resolved, a linear history, signed commits, and the status check `All checks passed` from GitHub Actions. Block force pushes and deletion. Let nobody bypass it, administrators included.
 - **A ruleset for tags that match `v*`:** restrict creation, updates and deletion, and let only repository admins bypass it. Whoever can push such a tag can publish a release.
+- **A second ruleset for tags that match `v*`:** require the status checks `All checks passed`, `Analyze (go)` and `Analyze (actions)` from GitHub Actions, and signed commits. Let nobody bypass it, administrators included. GitHub then refuses the tag of a commit that is not clean, before any release starts.
 - **Actions:** allow only those of GitHub, `golangci/golangci-lint-action` and `codecov/codecov-action`, and require a full commit SHA for each. Give workflows read access by default, and do not let them approve pull requests. Require approval to run the workflows of all outside contributors.
 - **Releases:** turn on immutable releases, so that nobody can change a published program.
 - **Homebrew:** make an environment named `homebrew-tap`, and let only tags that match `v*` use it. The workflow needs a key that can write to the repository `homebrew-tap` and nothing else. Add the public half there as a deploy key with write access, and store the private half in the environment as the secret `HOMEBREW_TAP_KEY`.
