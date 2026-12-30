@@ -2,7 +2,7 @@
 
 Each change is recorded under the version it is released in, when the change is made.
 
-## Unreleased
+## v0.1.0
 
 **The coverage it reports can go down**, because earlier versions reported too much. See the first fix.
 
