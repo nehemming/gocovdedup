@@ -2,7 +2,7 @@
 //
 // Usage:
 //
-//	gocovdedup [-ignore FILE] [-o FILE] PROFILE...
+//	gocovdedup [--ignore FILE] [--output FILE] PROFILE...
 //
 // Each PROFILE is a file that "go test -coverprofile" wrote, or - for standard input. Several
 // profiles can be joined together in one file, so this works too:
@@ -11,18 +11,20 @@
 //
 // The options are:
 //
-//	-ignore FILE
+//	-i, --ignore FILE
 //		Leave out the source files that match the patterns in FILE. Without this option,
 //		.coverignore in the current directory is used, if there is one.
-//	-o FILE
+//	-o, --output FILE
 //		Write the result to FILE instead of standard output. FILE can be one of the profiles,
 //		because it is written last.
-//	-version
+//	-v, --version
 //		Show the version, the commit it was built from, and the SHA-256 checksum of this program.
-//	-h, -help
+//	-h, --help
 //		Show the help.
 //
-// Two dashes work too, such as --version.
+// Options follow the convention of POSIX and GNU. One dash is for letters, which can be together,
+// and two dashes are for a word. A file can follow directly, as in -oFILE and --output=FILE. After
+// the argument --, everything is a profile, even if it starts with a dash.
 //
 // # Merging
 //
@@ -63,20 +65,18 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"runtime"
 	"runtime/debug"
-	"strings"
 )
 
 const (
 	defaultIgnoreFile = ".coverignore"
 	stdinName         = "-"
-	unknown           = "unknown" // what -version shows for anything that it cannot find out
+	unknown           = "unknown" // what --version shows for anything that it cannot find out
 
 	exitOK     = 0
 	exitFailed = 1
@@ -87,19 +87,17 @@ const usage = `gocovdedup merges Go coverage profiles into one, in which each bl
 
 Usage:
 
-  gocovdedup [-ignore FILE] [-o FILE] PROFILE...
+  gocovdedup [--ignore FILE] [--output FILE] PROFILE...
 
 Each PROFILE is a file that "go test -coverprofile" wrote, or - for standard input.
 
 Options:
 
-  -ignore FILE  leave out the source files that match the patterns in FILE
-                (default .coverignore, if there is one)
-  -o FILE       write the result to FILE instead of standard output
-  -version      show the version, commit and checksum of this program
-  -h, -help     show this help
-
-Two dashes work too, such as --version.
+  -i, --ignore FILE  leave out the source files that match the patterns in FILE
+                     (default .coverignore, if there is one)
+  -o, --output FILE  write the result to FILE instead of standard output
+  -v, --version      show the version, commit and checksum of this program
+  -h, --help         show this help
 
 Examples:
 
@@ -115,16 +113,6 @@ var (
 	commit  string
 )
 
-var errNoProfiles = errors.New("no profiles given")
-
-// options are what the command line asks for.
-type options struct {
-	ignoreFile  string
-	output      string
-	showVersion bool
-	profiles    []string
-}
-
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
@@ -134,12 +122,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	opts, err := parseArgs(args)
 
 	switch {
-	case errors.Is(err, flag.ErrHelp):
-		err = printText(stdout, usage)
 	case err != nil:
-		_ = printText(stderr, fmt.Sprintf("gocovdedup: %v\nRun \"gocovdedup -help\" for how to use it.\n", err))
+		_ = printText(stderr, fmt.Sprintf("gocovdedup: %v\nRun \"gocovdedup --help\" for how to use it.\n", err))
 
 		return exitUsage
+	case opts.showHelp:
+		err = printText(stdout, usage)
 	case opts.showVersion:
 		info, _ := debug.ReadBuildInfo()
 		program, _ := os.Executable() // without a name, there is no checksum
@@ -163,61 +151,6 @@ func printText(w io.Writer, text string) error {
 	}
 
 	return nil
-}
-
-// parseArgs reads the command line. Options can also come after profiles, up to "--".
-func parseArgs(args []string) (options, error) {
-	var opts options
-
-	flags := flag.NewFlagSet("gocovdedup", flag.ContinueOnError)
-	flags.SetOutput(io.Discard) // run shows the error and the help
-	flags.StringVar(&opts.ignoreFile, "ignore", "", "")
-	flags.StringVar(&opts.output, "o", "", "")
-	flags.BoolVar(&opts.showVersion, "version", false, "")
-
-	for len(args) > 0 {
-		arg := args[0]
-		if arg == "--" {
-			opts.profiles = append(opts.profiles, args[1:]...)
-
-			break
-		}
-
-		if arg == stdinName || !strings.HasPrefix(arg, "-") {
-			opts.profiles = append(opts.profiles, arg)
-			args = args[1:]
-
-			continue
-		}
-
-		// One option at a time, with its value, which can be anything, even "--".
-		length := min(optionLength(flags, arg), len(args))
-		if err := flags.Parse(args[:length]); err != nil {
-			return options{}, err //nolint:wrapcheck // the message is complete, and run looks for ErrHelp
-		}
-
-		args = args[length:]
-	}
-
-	if len(opts.profiles) == 0 && !opts.showVersion {
-		return options{}, errNoProfiles
-	}
-
-	return opts, nil
-}
-
-// optionLength returns 2 if the value of an option is the next argument, and otherwise 1.
-func optionLength(flags *flag.FlagSet, arg string) int {
-	option := flags.Lookup(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"))
-	if option == nil { // such as -o=FILE, -help, or one that does not exist
-		return 1
-	}
-
-	if value, ok := option.Value.(interface{ IsBoolFlag() bool }); ok && value.IsBoolFlag() {
-		return 1
-	}
-
-	return 2
 }
 
 // merge reads every profile before it writes anything, so a problem never leaves half a result.

@@ -19,9 +19,9 @@ Fixed:
 
 Added:
 
-- `-o FILE`, which can also replace one of the profiles.
-- `-ignore FILE` and `-help`.
-- `-version`, which shows the version, commit and checksum of the program.
+- `-o` or `--output`, which can also replace one of the profiles.
+- `-i` or `--ignore`, and `-h` or `--help`.
+- `-v` or `--version`, which shows the version, commit and checksum of the program.
 - A warning if profiles are of different source code.
 - Installers: a Homebrew cask, a package for Ubuntu and Debian, and an MSI for Windows.
 - Each release is signed with Sigstore, and its macOS programs with a certificate from Apple.

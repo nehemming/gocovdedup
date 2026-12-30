@@ -104,19 +104,17 @@ gocovdedup merges Go coverage profiles into one, in which each block of code app
 
 Usage:
 
-  gocovdedup [-ignore FILE] [-o FILE] PROFILE...
+  gocovdedup [--ignore FILE] [--output FILE] PROFILE...
 
 Each PROFILE is a file that "go test -coverprofile" wrote, or - for standard input.
 
 Options:
 
-  -ignore FILE  leave out the source files that match the patterns in FILE
-                (default .coverignore, if there is one)
-  -o FILE       write the result to FILE instead of standard output
-  -version      show the version, commit and checksum of this program
-  -h, -help     show this help
-
-Two dashes work too, such as --version.
+  -i, --ignore FILE  leave out the source files that match the patterns in FILE
+                     (default .coverignore, if there is one)
+  -o, --output FILE  write the result to FILE instead of standard output
+  -v, --version      show the version, commit and checksum of this program
+  -h, --help         show this help
 
 Examples:
 
@@ -126,13 +124,15 @@ Examples:
 More: https://github.com/nehemming/gocovdedup
 ```
 
+Options follow the usual convention. One dash is for letters, which can be together, and two dashes are for a word. A file can follow directly, as in `-oFILE` and `--output=FILE`. After `--`, everything is a profile, even if it starts with a dash.
+
 Every profile is read before anything is written. If there is a problem with one, there is no result, and `-o` leaves the file as it was. That also makes it safe to use one of the profiles as the output.
 
 The exit status is `0` if the result was written, `1` if something failed, and `2` if the arguments are wrong.
 
 ## Ignore files
 
-Put a file named `.coverignore` in the directory where you run gocovdedup, or name another file with `-ignore`. Each line is a pattern, much like in `.gitignore`:
+Put a file named `.coverignore` in the directory where you run gocovdedup, or name another file with `--ignore`. Each line is a pattern, much like in `.gitignore`:
 
 ```text
 # Generated code, in any directory
@@ -190,7 +190,7 @@ To make sure that a download is genuine, use the [GitHub CLI](https://cli.github
 gh attestation verify gocovdedup-linux-amd64.deb --repo nehemming/gocovdedup --signer-workflow nehemming/gocovdedup/.github/workflows/release.yml --source-ref refs/tags/v1.2.3
 ```
 
-`gocovdedup -version` shows the version, the commit and the SHA-256 checksum of a program that you already have. Compare the checksum with `SHA256SUMS` in the release, which lists the programs themselves, and not only the installers. This finds a damaged copy, but only the check above proves where a program came from.
+`gocovdedup --version` shows the version, the commit and the SHA-256 checksum of a program that you already have. Compare the checksum with `SHA256SUMS` in the release, which lists the programs themselves, and not only the installers. This finds a damaged copy, but only the check above proves where a program came from.
 
 Or use [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/), which needs no GitHub account. Download `gocovdedup.sigstore.json` from the release as well:
 

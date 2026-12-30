@@ -136,7 +136,7 @@ jobs:
           function Test-InPath { [Environment]::GetEnvironmentVariable('Path', 'Machine') -like '*\gocovdedup\*' }
 
           function Test-Program($program) {
-            & $program -version
+            & $program --version
             if ($LASTEXITCODE -ne 0) { throw 'gocovdedup does not run' }
             & $program -o merged.txt testdata\go1.27.out testdata\go1.27.out
             if ($LASTEXITCODE -ne 0) { throw 'gocovdedup does not merge' }

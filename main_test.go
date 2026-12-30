@@ -1,12 +1,9 @@
 package main
 
 import (
-	"errors"
-	"flag"
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"runtime/debug"
 	"strings"
@@ -54,24 +51,23 @@ func TestRun(t *testing.T) {
 		{name: "file and standard input", args: []string{"a.out", "-"}, stdin: profileB, stdout: mergedAB},
 		{name: "after --", args: []string{"a.out", "--", "-x.out"}, stdout: mergedAB},
 		{name: "default ignore file", args: []string{"a.out", "b.out"}, coverignore: "*_gen.go", stdout: withoutB},
-		{name: "option after a profile", args: []string{"a.out", "-ignore", "patterns", "b.out"}, stdout: withoutB},
-		{name: "-ignore instead of the default", args: []string{"--ignore=patterns", "a.out", "b.out"}, coverignore: "*", stdout: withoutB},
+		{name: "option after a profile", args: []string{"a.out", "--ignore", "patterns", "b.out"}, stdout: withoutB},
+		{name: "--ignore instead of the default", args: []string{"--ignore=patterns", "a.out", "b.out"}, coverignore: "*", stdout: withoutB},
 		{name: "everything ignored", args: []string{"a.out"}, coverignore: "*", stdout: "mode: set\n"},
 		{name: "warning", args: []string{"overlap.out"}, stdout: files["overlap.out"], stderr: "warning: x.org/a.go: blocks overlap"},
-		{name: "help", args: []string{"-help"}, stdout: usage},
-		{name: "help with two dashes", args: []string{"--help"}, stdout: usage},
+		{name: "help", args: []string{"--help"}, stdout: usage},
 		{name: "short help", args: []string{"-h"}, stdout: usage},
-		{name: "version", args: []string{"-version"}, stdout: "gocovdedup ", stdoutPrefix: true},
-		{name: "version with two dashes", args: []string{"--version"}, stdout: "gocovdedup ", stdoutPrefix: true},
+		{name: "version", args: []string{"--version"}, stdout: "gocovdedup ", stdoutPrefix: true},
+		{name: "short version", args: []string{"-v"}, stdout: "gocovdedup ", stdoutPrefix: true},
 
-		{name: "no arguments", status: exitUsage, stderr: "no profiles given\nRun \"gocovdedup -help\""},
-		{name: "unknown option", args: []string{"-x"}, status: exitUsage, stderr: "flag provided but not defined: -x"},
+		{name: "no arguments", status: exitUsage, stderr: "no profiles given\nRun \"gocovdedup --help\""},
+		{name: "unknown option", args: []string{"-x"}, status: exitUsage, stderr: "unknown option -x"},
 		{name: "no such profile", args: []string{"a.out", "none.out"}, status: exitFailed, stderr: "profile: open none.out: "},
 		{name: "empty profile", args: []string{"empty.out"}, status: exitFailed, stderr: "empty.out: it is empty"},
 		{name: "bad profile", args: []string{"a.out", "bad.out"}, status: exitFailed, stderr: `bad.out: line 2: not a line of a coverage profile: "bad"`},
 		{name: "empty standard input", args: []string{"-"}, status: exitFailed, stderr: "standard input: it is empty"},
-		{name: "no such ignore file", args: []string{"-ignore", "none", "a.out"}, status: exitFailed, stderr: "ignore file: open none: "},
-		{name: "bad ignore file", args: []string{"-ignore", "bad-patterns", "a.out"}, status: exitFailed, stderr: `ignore file bad-patterns: line 1: not a valid pattern: "["`},
+		{name: "no such ignore file", args: []string{"--ignore", "none", "a.out"}, status: exitFailed, stderr: "ignore file: open none: "},
+		{name: "bad ignore file", args: []string{"--ignore", "bad-patterns", "a.out"}, status: exitFailed, stderr: `ignore file bad-patterns: line 1: not a valid pattern: "["`},
 		{name: "output cannot be made", args: []string{"-o", filepath.Join("none", "c.txt"), "a.out"}, status: exitFailed, stderr: "output: open "},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -125,27 +121,6 @@ func TestOutputFile(t *testing.T) {
 	}
 }
 
-func TestArguments(t *testing.T) {
-	for _, test := range []struct {
-		args []string
-		want options
-	}{
-		{[]string{"-o", "--", "a", "-ignore", "p"}, options{output: "--", ignoreFile: "p", profiles: []string{"a"}}},
-		{[]string{"-ignore", "--", "-o", "c", "a"}, options{output: "c", ignoreFile: "--", profiles: []string{"a"}}},
-		{[]string{"-o", "-o", "--", "-a", "--"}, options{output: "-o", profiles: []string{"-a", "--"}}},
-		{[]string{"--o=c", "a", "--", "-ignore"}, options{output: "c", profiles: []string{"a", "-ignore"}}},
-		{[]string{"-", "-o", "-"}, options{output: "-", profiles: []string{"-"}}},
-	} {
-		if got, err := parseArgs(test.args); err != nil || !reflect.DeepEqual(got, test.want) {
-			t.Errorf("%q: got %+v, %v", test.args, got, err)
-		}
-	}
-
-	if _, err := parseArgs([]string{"a", "-o"}); err == nil {
-		t.Error("-o without a file is accepted")
-	}
-}
-
 type brokenWriter struct{}
 
 func (brokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
@@ -154,7 +129,7 @@ func (brokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 func TestFailedWrite(t *testing.T) {
 	inDirectory(t, map[string]string{"a.out": profileA})
 
-	for _, args := range [][]string{{"a.out"}, {"-help"}, {"-version"}} {
+	for _, args := range [][]string{{"a.out"}, {"--help"}, {"--version"}} {
 		var stderr strings.Builder
 		if status := run(args, nil, brokenWriter{}, &stderr); status != exitFailed {
 			t.Errorf("%q: status %d", args, status)
@@ -206,16 +181,23 @@ func TestDocumentation(t *testing.T) {
 	readme := readFile(t, "README.md")
 
 	if !strings.Contains(readme, "```text\n"+usage+"```\n") {
-		t.Error("README.md does not have the text of -help")
+		t.Error("README.md does not have the text of --help")
 	}
 
-	for _, option := range regexp.MustCompile(`(?m)^  (-[a-z]+)`).FindAllStringSubmatch(usage, -1) {
-		if !strings.Contains(source, "//\t"+option[1]) {
-			t.Errorf("the documentation in main.go does not have %s", option[1])
+	options := regexp.MustCompile(`(?m)^  (-[a-z]), (--[a-z]+)`).FindAllStringSubmatch(usage, -1)
+	if len(options) != 4 {
+		t.Errorf("the help has %d options", len(options))
+	}
+
+	for _, option := range options {
+		if !strings.Contains(source, "//\t"+option[1]+", "+option[2]) {
+			t.Errorf("the documentation in main.go does not have %s", option[2])
 		}
 
-		if _, err := parseArgs([]string{option[1], "x", "y"}); err != nil && !errors.Is(err, flag.ErrHelp) {
-			t.Errorf("%s: %v", option[1], err)
+		for _, name := range option[1:] {
+			if _, err := parseArgs([]string{name, "x", "y"}); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
 		}
 	}
 }

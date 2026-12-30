@@ -14,6 +14,7 @@ Bug reports and pull requests are welcome. For anything larger than a small fix,
 | File | Purpose |
 | --- | --- |
 | `main.go` | The command line, and the documentation that [pkg.go.dev](https://pkg.go.dev/github.com/nehemming/gocovdedup) shows |
+| `options.go` | Reads the options, in the way of POSIX and GNU: `-v` or `--version`, and never `-version` |
 | `profile.go` | Reads, merges and writes profiles |
 | `ignore.go` | Reads and matches the patterns in `.coverignore` |
 | `testdata` | Real profiles, and a small module whose tests the tests run |

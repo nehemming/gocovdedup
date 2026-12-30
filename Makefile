@@ -72,7 +72,7 @@ cover: ## Run the tests and the program, and fail if coverage drops below MIN_CO
 	rm -rf $(COVER) && mkdir -p $(COVER)/data
 	$(GO) test -coverprofile=$(COVER)/tests.out ./...
 	$(GO) build -cover -o $(COVER)/ .
-	GOCOVERDIR=$(COVER)/data $(COVER)/gocovdedup -version
+	GOCOVERDIR=$(COVER)/data $(COVER)/gocovdedup --version
 	$(GO) tool covdata textfmt -i=$(COVER)/data -o=$(COVER)/program.out
 	$(GO) run . -o coverage.out $(COVER)/tests.out $(COVER)/program.out
 	$(GO) tool cover -func=coverage.out >$(COVER)/report.txt
@@ -116,7 +116,7 @@ test-deb: ## Install, use and remove the package from "make snapshot" in Ubuntu 
 	@set -e; for image in ubuntu:22.04 debian:12; do echo "$$image"; \
 		docker run --rm --volume "$(CURDIR)/dist/gocovdedup-linux-$$($(GO) env GOARCH).deb:/gocovdedup.deb:ro" \
 			--volume "$(CURDIR)/testdata:/testdata:ro" "$$image" sh -ec ' \
-			dpkg -i /gocovdedup.deb >/dev/null; gocovdedup -version; \
+			dpkg -i /gocovdedup.deb >/dev/null; gocovdedup --version; \
 			gocovdedup /testdata/go1.27.out | cmp - /testdata/go1.27.out; \
 			dpkg -r gocovdedup >/dev/null; test ! -e /usr/bin/gocovdedup'; done
 
