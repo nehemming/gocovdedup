@@ -1,6 +1,6 @@
 # gocovdedup
 
-[![Build](https://github.com/nehemming/gocovdedup/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nehemming/gocovdedup/actions/workflows/ci.yml) [![Go Reference](https://pkg.go.dev/badge/github.com/nehemming/gocovdedup.svg)](https://pkg.go.dev/github.com/nehemming/gocovdedup) [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Build](https://github.com/nehemming/gocovdedup/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nehemming/gocovdedup/actions/workflows/ci.yml) [![Go Reference](https://pkg.go.dev/badge/github.com/nehemming/gocovdedup.svg)](https://pkg.go.dev/github.com/nehemming/gocovdedup) [![codecov](https://codecov.io/gh/nehemming/gocovdedup/branch/main/graph/badge.svg)](https://codecov.io/gh/nehemming/gocovdedup) [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 **Merge Go coverage profiles into one, with each block of code in it only once.**
 

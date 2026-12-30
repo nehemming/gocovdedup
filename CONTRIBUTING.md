@@ -48,7 +48,7 @@ Two tests compare gocovdedup with the tools that it has to agree with:
 | A version tag, such as `v1.2.3`, is pushed | The checks run again, and then the version is built and published |
 | Every Monday | The checks run, to find new vulnerabilities in Go |
 
-The tests run on Linux and Windows, on both kinds of processor. GitHub also installs, uses and removes the packages for Windows, Ubuntu and Debian. No workflow uses a Mac, because GitHub has too few, so before a release, run `make check` on a Mac.
+The tests run on Linux and Windows, each on AMD64 and Arm, with the oldest supported version of Go and the latest. GitHub also builds a snapshot, and installs, uses and removes its packages for Windows, Ubuntu and Debian on both kinds of processor. No workflow uses a Mac, because GitHub has too few, so before a release, run `make check` on a Mac.
 
 ## Releasing
 
@@ -92,7 +92,7 @@ Do this once, in the repository's settings on GitHub, before the first release:
 
 - **A ruleset for the `main` branch:** require a pull request with all conversations resolved, a linear history, signed commits, and the status check `All checks passed` from GitHub Actions. Block force pushes and deletion. Let nobody bypass it, administrators included.
 - **A ruleset for tags that match `v*`:** restrict creation, updates and deletion, and let only repository admins bypass it. Whoever can push such a tag can publish a release.
-- **Actions:** allow only those of GitHub and `golangci/golangci-lint-action`, and require a full commit SHA for each. Give workflows read access by default, and do not let them approve pull requests. Require approval to run the workflows of all outside contributors.
+- **Actions:** allow only those of GitHub, `golangci/golangci-lint-action` and `codecov/codecov-action`, and require a full commit SHA for each. Give workflows read access by default, and do not let them approve pull requests. Require approval to run the workflows of all outside contributors.
 - **Releases:** turn on immutable releases, so that nobody can change a published program.
 - **Homebrew:** make an environment named `homebrew-tap`, and let only tags that match `v*` use it. The workflow needs a key that can write to the repository `homebrew-tap` and nothing else. Add the public half there as a deploy key with write access, and store the private half in the environment as the secret `HOMEBREW_TAP_KEY`.
 - **Apple:** store these secrets in the environment `homebrew-tap` as well, and not in the repository, where a workflow on any branch could read them:
@@ -100,6 +100,8 @@ Do this once, in the repository's settings on GitHub, before the first release:
   - `APPLE_CERTIFICATE_PASSWORD`: the password of that file.
   - `APPLE_API_KEY`: the text of the `.p8` file of a team key from App Store Connect, with the role Developer. An individual key does not work.
   - `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`: the IDs that App Store Connect shows for that key.
+- **Code coverage:** add the repository on [codecov.io](https://codecov.io), and store its token as the Actions secret `CODECOV_TOKEN`. Without it, `make cover` fails on `main`.
+- **Pull requests:** allow only squash merging, with the title and description of the pull request as the commit message.
 - **Security:** turn on private vulnerability reporting, which `SECURITY.md` links to, secret scanning, push protection, code scanning with CodeQL's extended queries, and Dependabot's alerts and security updates.
 
 ## Security problems
